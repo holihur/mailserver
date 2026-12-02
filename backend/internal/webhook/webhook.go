@@ -123,10 +123,10 @@ func ValidProvider(p string) bool {
 func ValidateURL(raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
-		return errors.New("Webhook 地址格式不正确")
+		return errors.New("webhook 地址格式不正确")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return errors.New("Webhook 地址必须使用 http 或 https")
+		return errors.New("webhook 地址必须使用 http 或 https")
 	}
 	return nil
 }
@@ -163,7 +163,7 @@ func Send(ctx context.Context, cfg Config, ev Event) error {
 	defer func() { _ = resp.Body.Close() }()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Webhook 返回 HTTP %d: %s", resp.StatusCode, truncate(string(respBody), 300))
+		return fmt.Errorf("webhook 返回 HTTP %d: %s", resp.StatusCode, truncate(string(respBody), 300))
 	}
 	if provider != ProviderCustom {
 		if err := checkPlatformResponse(provider, respBody); err != nil {

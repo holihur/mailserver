@@ -3,6 +3,12 @@
 本文件面向使用者，记录 **Sweetcorn** 的重要变更，按版本倒序排列。
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循语义化版本。
 
+## [v0.23.1] - 2026-12-02
+
+### 修复
+- **发布镜像 Trivy 告警**：升级 `golang.org/x/net` 至 v0.63.0，修复 CVE-2026-78661；同步升级 `x/crypto` / `x/sys` / `x/text` / `x/sync`。
+- **后端 lint**：修正 Webhook 错误字符串首字母大写（staticcheck ST1005），恢复 CI。
+
 ## [v0.23.0] - 2026-12-02
 
 ### 新增
