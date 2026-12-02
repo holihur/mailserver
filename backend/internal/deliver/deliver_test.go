@@ -49,3 +49,24 @@ func TestSieveVacationHook(t *testing.T) {
 		t.Fatalf("vacation 钩子应调用一次，得到 %d", called)
 	}
 }
+
+// 新邮件投递后触发 Webhook 钩子；discard 不触发。
+func TestWebhookHook(t *testing.T) {
+	g, u := sieveTestUser(t, `require ["fileinto"]; fileinto "inbox";`)
+	var got *model.Mail
+	WebhookHook = func(_ *model.User, m *model.Mail) { got = m }
+	defer func() { WebhookHook = nil }()
+	ToUser(g, u, "a@x", u.Email, "", "", "hello", "body", "", "[]")
+	if got == nil || got.Subject != "hello" || got.UserID != u.ID {
+		t.Fatalf("Webhook 钩子未收到邮件: %+v", got)
+	}
+
+	// discard：不应通知
+	g2, u2 := sieveTestUser(t, `require ["discard"]; discard;`)
+	called := false
+	WebhookHook = func(_ *model.User, _ *model.Mail) { called = true }
+	ToUser(g2, u2, "a@x", u2.Email, "", "", "drop", "body", "", "[]")
+	if called {
+		t.Fatal("discard 不应触发 Webhook")
+	}
+}

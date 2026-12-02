@@ -1,19 +1,21 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import { Button, Input, Textarea, Card, Badge } from '../components/ui/controls'
+import { Button, Input, Textarea, Card, Badge, Select } from '../components/ui/controls'
 import AdminShell from '../components/AdminShell'
 import { useI18n } from '../lib/i18n'
-import { Save, Wand2, Upload, KeyRound, Server, Send, ShieldAlert, CheckCircle2, Loader2, UserPlus, PlugZap, History, ReplyAll } from 'lucide-react'
+import { Save, Wand2, Upload, KeyRound, Server, Send, ShieldAlert, CheckCircle2, Loader2, UserPlus, PlugZap, History, ReplyAll, Webhook } from 'lucide-react'
 
 export default function AdminSettings() {
   const { t } = useI18n()
   const [s, setS] = useState(null)
   const [relayPass, setRelayPass] = useState('')
   const [oidcSecret, setOidcSecret] = useState('')
+  const [webhookSecret, setWebhookSecret] = useState('')
   const [dkim, setDkim] = useState(null)
   const [busy, setBusy] = useState('')
   const [msg, setMsg] = useState('')
   const [relayMsg, setRelayMsg] = useState('')
+  const [webhookMsg, setWebhookMsg] = useState('')
 
   async function load() {
     try { setS(await api.settingsGet()) } catch (e) { setMsg(e.message) }
@@ -41,11 +43,15 @@ export default function AdminSettings() {
         auto_reply: s.auto_reply ? '1' : '0',
         auto_reply_subject: s.auto_reply_subject || '',
         auto_reply_body: s.auto_reply_body || '',
+        webhook_enabled: s.webhook_enabled ? '1' : '0',
+        webhook_provider: s.webhook_provider || 'feishu',
+        webhook_url: s.webhook_url || '',
       }
       if (relayPass) body.relay_pass = relayPass
       if (oidcSecret) body.oidc_client_secret = oidcSecret
+      if (webhookSecret) body.webhook_secret = webhookSecret
       const out = await api.settingsPatch(body)
-      setS(out); setRelayPass(''); setOidcSecret('')
+      setS(out); setRelayPass(''); setOidcSecret(''); setWebhookSecret('')
       setMsg(t('settings.saved'))
     } catch (e) { setMsg(e.message) } finally { setBusy('') }
   }
@@ -65,6 +71,18 @@ export default function AdminSettings() {
       const steps = (r.steps || []).join(' → ')
       setRelayMsg((r.ok ? '✓ ' : '✗ ') + steps + (r.ok ? '' : ` (${r.error || ''})`) + (r.hint ? ` — ${r.hint}` : ''))
     } catch (e: any) { setRelayMsg(e.message) } finally { setBusy('') }
+  }
+
+  async function testWebhook() {
+    setBusy('webhook'); setWebhookMsg('')
+    try {
+      const r: any = await api.webhookTest({
+        provider: s.webhook_provider || 'feishu',
+        url: s.webhook_url || '',
+        secret: webhookSecret || '',
+      })
+      setWebhookMsg(r.ok ? t('settings.webhookTestOk') : (r.error || t('settings.webhookTestFail')))
+    } catch (e: any) { setWebhookMsg(e.message) } finally { setBusy('') }
   }
 
   async function genDKIM() {
@@ -110,6 +128,41 @@ export default function AdminSettings() {
               <Textarea rows={4} value={s.auto_reply_body || ''} onChange={e => field('auto_reply_body', e.target.value)} />
             </Field>
             <p className="text-xs text-muted-foreground">{t('settings.echoHint')}</p>
+          </Card>
+
+          <Card className="p-4 space-y-3">
+            <div className="flex items-center gap-2"><Webhook size={16} /><b className="text-sm">{t('settings.webhook')}</b>
+              {s.webhook_enabled ? <Badge className="text-success">{t('common.enabled')}</Badge> : <Badge className="text-warning">{t('common.disabled')}</Badge>}
+            </div>
+            <p className="text-xs text-muted-foreground">{t('settings.webhookHint')}</p>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={!!s.webhook_enabled}
+                onChange={e => field('webhook_enabled', e.target.checked ? '1' : '0')} />
+              <span className="text-muted-foreground">{t('settings.webhookEnable')}</span>
+            </label>
+            <div className="grid sm:grid-cols-[160px_1fr] gap-3">
+              <Field label={t('settings.webhookProvider')}>
+                <Select value={s.webhook_provider || 'feishu'} onChange={e => field('webhook_provider', e.target.value)}>
+                  <option value="feishu">{t('settings.webhookProviderFeishu')}</option>
+                  <option value="dingtalk">{t('settings.webhookProviderDingtalk')}</option>
+                  <option value="wecom">{t('settings.webhookProviderWecom')}</option>
+                  <option value="custom">{t('settings.webhookProviderCustom')}</option>
+                </Select>
+              </Field>
+              <Field label={t('settings.webhookURL')} hint={t('settings.webhookURLHint')}>
+                <Input placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..." value={s.webhook_url || ''} onChange={e => field('webhook_url', e.target.value)} />
+              </Field>
+            </div>
+            <Field label={t('settings.webhookSecret')} hint={t('settings.webhookSecretHint')}>
+              <Input type="password" placeholder={s.webhook_secret_set ? t('settings.webhookSecretKeep') : t('settings.webhookSecretOptional')}
+                value={webhookSecret} onChange={e => setWebhookSecret(e.target.value)} />
+            </Field>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" type="button" onClick={testWebhook} disabled={busy === 'webhook'}>
+                {busy === 'webhook' ? <Loader2 className="animate-spin" /> : <Send />}{t('settings.webhookTest')}
+              </Button>
+              {webhookMsg && <span className="text-xs text-muted-foreground break-all">{webhookMsg}</span>}
+            </div>
           </Card>
 
           <Card className="p-4 space-y-3">

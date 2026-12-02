@@ -18,6 +18,7 @@ import (
 	"mailserver/internal/queue"
 	"mailserver/internal/runtimecfg"
 	"mailserver/internal/schedule"
+	"mailserver/internal/webhook"
 
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
@@ -32,6 +33,12 @@ const (
 
 	// TypeExtSync 第三方账号同步（历史/增量），异步执行避免阻塞 HTTP。
 	TypeExtSync = "external:sync"
+
+	// TypeWebhook 异步发送新邮件 Webhook 通知（失败由 asynq 重试）。
+	TypeWebhook = "webhook:send"
+
+	// queueWebhook 独立队列，避免慢 Webhook 阻塞发信任务。
+	queueWebhook = "webhook"
 )
 
 type sendPayload struct {
@@ -44,12 +51,40 @@ type extSyncPayload struct {
 	Limit     int  `json:"limit"`
 }
 
+type webhookPayload struct {
+	Event  webhook.Event `json:"event"`
+	Scope  string        `json:"scope,omitempty"`   // system | user；空按 system（兼容旧任务）
+	UserID uint          `json:"user_id,omitempty"` // scope=user 时接收人
+}
+
 // EnqueueExtSync 异步执行第三方账号同步；同一账号 30 分钟内去重。
 func (c *Client) EnqueueExtSync(accountID uint, history bool, limit int) error {
 	payload, _ := json.Marshal(extSyncPayload{AccountID: accountID, History: history, Limit: limit})
 	_, err := c.c.Enqueue(asynq.NewTask(TypeExtSync, payload),
 		asynq.Unique(30*time.Minute),
 		asynq.MaxRetry(2))
+	return err
+}
+
+// EnqueueWebhook 异步发送系统级新邮件 Webhook 通知；失败自动重试。
+func (c *Client) EnqueueWebhook(ev webhook.Event) error {
+	return c.enqueueWebhook(webhookPayload{Event: ev, Scope: "system"})
+}
+
+// EnqueueUserWebhook 异步发送用户级新邮件 Webhook 通知。
+func (c *Client) EnqueueUserWebhook(uid uint, ev webhook.Event) error {
+	return c.enqueueWebhook(webhookPayload{Event: ev, Scope: "user", UserID: uid})
+}
+
+func (c *Client) enqueueWebhook(p webhookPayload) error {
+	if c == nil || c.c == nil {
+		return nil
+	}
+	payload, _ := json.Marshal(p)
+	_, err := c.c.Enqueue(asynq.NewTask(TypeWebhook, payload),
+		asynq.Queue(queueWebhook),
+		asynq.MaxRetry(3),
+		asynq.Timeout(30*time.Second))
 	return err
 }
 
@@ -190,11 +225,12 @@ func Start(redisURL string, db *gorm.DB, rt *runtimecfg.Store) error {
 	}
 	h := &handler{db: db, rt: rt, client: client}
 
-	srv := asynq.NewServer(opt, asynq.Config{Concurrency: 5, Queues: map[string]int{"default": 1}})
+	srv := asynq.NewServer(opt, asynq.Config{Concurrency: 5, Queues: map[string]int{"default": 1, queueWebhook: 1}})
 	mux := asynq.NewServeMux()
 	mux.HandleFunc(TypeSend, h.send)
 	mux.HandleFunc(TypeSweep, h.sweep)
 	mux.HandleFunc(TypeExtSync, h.extSync)
+	mux.HandleFunc(TypeWebhook, h.webhook)
 	go func() {
 		if err := srv.Run(mux); err != nil {
 			log.Println("asynq server:", err)
@@ -242,6 +278,34 @@ func (h *handler) send(ctx context.Context, t *asynq.Task) error {
 	h.db.First(&fresh, p.ID)
 	if !fresh.Relayed && fresh.Attempts < queue.MaxAttempts {
 		return fmt.Errorf("send failed: %s", fresh.RelayErr)
+	}
+	return nil
+}
+
+func (h *handler) webhook(ctx context.Context, t *asynq.Task) error {
+	var p webhookPayload
+	if err := json.Unmarshal(t.Payload(), &p); err != nil {
+		return nil // 坏任务不再重试
+	}
+	cfg := webhook.Config{}
+	if p.Scope == "user" {
+		var ok bool
+		cfg, ok = webhook.UserConfig(h.db, p.UserID)
+		if !ok {
+			return nil // 用户未配置或已删除
+		}
+	} else {
+		if h.rt == nil {
+			return nil
+		}
+		cfg = webhook.ConfigFrom(h.rt)
+	}
+	if !cfg.Enabled || cfg.URL == "" {
+		return nil // 未启用或配置不完整
+	}
+	if err := webhook.Send(ctx, cfg, p.Event); err != nil {
+		log.Printf("[webhook] 发送失败 scope=%s provider=%s: %v", p.Scope, cfg.Provider, err)
+		return fmt.Errorf("webhook send: %w", err)
 	}
 	return nil
 }

@@ -41,6 +41,8 @@ func (h *GDPRBox) Export(w http.ResponseWriter, r *http.Request) {
 	// AI BYOK 配置只导出元数据（不含加密的 API Key）
 	var aiProvs []model.AIProvider
 	h.DB.Where("scope = ? AND user_id = ?", "user", uid).Find(&aiProvs)
+	var userWebhook model.UserWebhook
+	webhookSet := h.DB.Where("user_id = ?", uid).First(&userWebhook).Error == nil
 	type aiMeta struct {
 		Name      string    `json:"name"`
 		Provider  string    `json:"provider"`
@@ -79,6 +81,13 @@ func (h *GDPRBox) Export(w http.ResponseWriter, r *http.Request) {
 		"rules":        rules,
 		"mail_tokens":  ts,
 		"ai_providers": aiMetaList,
+	}
+	if webhookSet {
+		// URL 内含机器人 token，只导出配置元数据
+		payload["webhook"] = map[string]any{
+			"enabled": userWebhook.Enabled, "provider": userWebhook.Provider,
+			"secret_set": userWebhook.SecretEnc != "", "created_at": userWebhook.CreatedAt,
+		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition",
@@ -137,6 +146,9 @@ func (h *GDPRBox) Delete(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if err := tx.Where("scope = ? AND user_id = ?", "user", uid).Delete(&model.AIProvider{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", uid).Delete(&model.UserWebhook{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&model.User{}, uid).Error

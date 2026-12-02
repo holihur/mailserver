@@ -54,6 +54,11 @@ const (
 
 	KeyLoginRetentionDays = "login_retention_days" // 登录历史保留天数（默认 90）
 	KeyAuditRetentionDays = "audit_retention_days" // 审计日志保留天数（默认 180）
+
+	KeyWebhookEnabled  = "webhook_enabled"  // 新邮件 Webhook 通知开关
+	KeyWebhookProvider = "webhook_provider" // feishu | dingtalk | wecom | custom
+	KeyWebhookURL      = "webhook_url"      // 群机器人 / 自定义接收地址
+	KeyWebhookSecret   = "webhook_secret"   // 飞书/钉钉加签或自定义 HMAC 密钥
 )
 
 // Relay 外发中继配置。
@@ -242,6 +247,20 @@ func parseBool(v string) bool {
 	return false
 }
 
+// webhookProviderOrDefault 归一化平台名；空值/未知值回退 custom。
+func webhookProviderOrDefault(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "feishu", "lark":
+		return "feishu"
+	case "dingtalk", "dingding":
+		return "dingtalk"
+	case "wecom", "wechat", "weixin":
+		return "wecom"
+	default:
+		return "custom"
+	}
+}
+
 // backupDefault 把环境变量中的数字配置转为字符串，缺省/非法时用 def。
 func backupDefault(v, def int) string {
 	if v <= 0 {
@@ -330,6 +349,24 @@ func (s *Store) ReloadDKIM() error {
 	return nil
 }
 
+// WebhookEnabled 是否启用新邮件 Webhook 通知。
+func (s *Store) WebhookEnabled() bool { return parseBool(s.get(KeyWebhookEnabled)) }
+
+// WebhookProvider 返回 Webhook 平台（feishu/dingtalk/wecom/custom）。
+func (s *Store) WebhookProvider() string {
+	p := strings.ToLower(strings.TrimSpace(s.get(KeyWebhookProvider)))
+	if p == "" {
+		return "custom"
+	}
+	return p
+}
+
+// WebhookURL 返回 Webhook 接收地址。
+func (s *Store) WebhookURL() string { return strings.TrimSpace(s.get(KeyWebhookURL)) }
+
+// WebhookSecret 返回 Webhook 签名密钥（可为空）。
+func (s *Store) WebhookSecret() string { return strings.TrimSpace(s.get(KeyWebhookSecret)) }
+
 // Snapshot 返回可在后端展示的配置（不含密钥明文）。
 func (s *Store) Snapshot() map[string]any {
 	s.mu.RLock()
@@ -365,6 +402,10 @@ func (s *Store) Snapshot() map[string]any {
 		"backup_keep":            atoiClamp(s.vals[KeyBackupKeep], 7, 1, 3650),
 		"login_retention_days":   atoiClamp(s.vals[KeyLoginRetentionDays], 90, 1, 3650),
 		"audit_retention_days":   atoiClamp(s.vals[KeyAuditRetentionDays], 180, 1, 3650),
+		"webhook_enabled":        parseBool(s.vals[KeyWebhookEnabled]),
+		"webhook_provider":       webhookProviderOrDefault(s.vals[KeyWebhookProvider]),
+		"webhook_url":            strings.TrimSpace(s.vals[KeyWebhookURL]),
+		"webhook_secret_set":     s.vals[KeyWebhookSecret] != "",
 	}
 }
 

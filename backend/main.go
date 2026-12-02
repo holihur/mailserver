@@ -38,6 +38,7 @@ import (
 	"mailserver/internal/secret"
 	"mailserver/internal/selfupdate"
 	mailsmtp "mailserver/internal/smtp"
+	"mailserver/internal/webhook"
 
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
@@ -238,6 +239,7 @@ func main() {
 	extBox := &handler.ExternalBox{DB: g}
 	folderBox := &handler.FolderBox{DB: g}
 	sieveBox := &handler.SieveBox{DB: g}
+	webhookBox := &handler.WebhookBox{DB: g}
 	proxyBox := &handler.ProxyBox{DB: g}
 	aiBox := &handler.AIBox{DB: g}
 	totpBox := &handler.TOTPBox{DB: g}
@@ -288,6 +290,27 @@ func main() {
 	defer mq.Close()
 	// 转发/自动回复/echo：生成外部邮件后立即入队（sweep 仍作为兼底）
 	deliver.EnqueueHook = func(id uint) { _ = mq.EnqueueSend(id) }
+	// 新邮件 Webhook：异步推送飞书/钉钉/企业微信/自定义 HTTP 端点
+	deliver.WebhookHook = func(u *model.User, m *model.Mail) {
+		ts := m.CreatedAt
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		ev := webhook.Event{
+			Event:   webhook.EventMailReceived,
+			Time:    ts,
+			To:      u.Email,
+			From:    m.From,
+			Subject: m.Subject,
+			Folder:  m.Folder,
+		}
+		if rt.WebhookEnabled() {
+			_ = mq.EnqueueWebhook(ev)
+		}
+		if cfg, ok := webhook.UserConfig(g, u.ID); ok && cfg.Enabled {
+			_ = mq.EnqueueUserWebhook(u.ID, ev)
+		}
+	}
 	mcpSrv := &mcp.Server{DB: g, MQ: mq}
 	if err := mailqueue.Start(cfg.RedisURL, g, rt); err != nil {
 		log.Fatal("启动 asynq 失败：", err)
@@ -441,6 +464,8 @@ func main() {
 	mux.HandleFunc("/api/me/logout-all", cors(au.LogoutAll))
 	mux.HandleFunc("/api/me/sessions", cors(au.Sessions))
 	mux.HandleFunc("/api/me/sessions/", cors(au.SessionOne))
+	mux.HandleFunc("/api/webhook", cors(webhookBox.Settings))
+	mux.HandleFunc("/api/webhook/test", cors(webhookBox.Test))
 	mux.HandleFunc("/api/mails", cors(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
 			mb.List(w, r)
@@ -535,6 +560,7 @@ func main() {
 	mux.HandleFunc("/api/admin/providers", cors(ad.Providers))
 	mux.HandleFunc("/api/admin/providers/", cors(ad.ProviderOne))
 	mux.HandleFunc("/api/admin/settings", cors(ad.Settings))
+	mux.HandleFunc("/api/admin/webhook/test", cors(ad.WebhookTest))
 	// AI BYOK：系统级默认配置
 	mux.HandleFunc("/api/admin/ai-providers", cors(ad.AIProviders))
 	mux.HandleFunc("/api/admin/ai-providers/", cors(ad.AIProviderOne))

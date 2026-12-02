@@ -192,6 +192,32 @@ func TestStoreOIDC(t *testing.T) {
 	}
 }
 
+func TestStoreWebhook(t *testing.T) {
+	s := &Store{vals: map[string]string{}}
+	if s.WebhookEnabled() {
+		t.Fatal("默认应关闭 Webhook")
+	}
+	if s.WebhookProvider() != "custom" {
+		t.Fatalf("默认 provider 应为 custom，得到 %q", s.WebhookProvider())
+	}
+	s.vals[KeyWebhookEnabled] = "on"
+	s.vals[KeyWebhookProvider] = " DingTalk "
+	s.vals[KeyWebhookURL] = " https://oapi.dingtalk.com/robot/send?access_token=x "
+	s.vals[KeyWebhookSecret] = "secret"
+	if !s.WebhookEnabled() || s.WebhookProvider() != "dingtalk" ||
+		s.WebhookURL() != "https://oapi.dingtalk.com/robot/send?access_token=x" || s.WebhookSecret() != "secret" {
+		t.Fatalf("webhook 读取异常: enabled=%v provider=%q url=%q", s.WebhookEnabled(), s.WebhookProvider(), s.WebhookURL())
+	}
+	snap := s.Snapshot()
+	if snap["webhook_enabled"] != true || snap["webhook_provider"] != "dingtalk" ||
+		snap["webhook_url"] != "https://oapi.dingtalk.com/robot/send?access_token=x" || snap["webhook_secret_set"] != true {
+		t.Fatalf("snapshot webhook 字段异常: %+v", snap)
+	}
+	if _, leaked := snap["webhook_secret"]; leaked {
+		t.Fatal("snapshot 不应返回 webhook_secret 明文")
+	}
+}
+
 func TestStoreBackupAndRegistration(t *testing.T) {
 	s := &Store{vals: map[string]string{}}
 

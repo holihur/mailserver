@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"mailserver/internal/runtimecfg"
+	"mailserver/internal/webhook"
 )
 
 var settingKeys = map[string]bool{
@@ -40,6 +41,10 @@ var settingKeys = map[string]bool{
 	runtimecfg.KeyBackupKeep:         true,
 	runtimecfg.KeyLoginRetentionDays: true,
 	runtimecfg.KeyAuditRetentionDays: true,
+	runtimecfg.KeyWebhookEnabled:     true,
+	runtimecfg.KeyWebhookProvider:    true,
+	runtimecfg.KeyWebhookURL:         true,
+	runtimecfg.KeyWebhookSecret:      true,
 }
 
 // GET /api/admin/settings   PATCH /api/admin/settings
@@ -69,15 +74,27 @@ func (a *Admin) Settings(w http.ResponseWriter, r *http.Request) {
 			if k == runtimecfg.KeyOIDCClientSecret && v == "" {
 				continue
 			}
+			if k == runtimecfg.KeyWebhookSecret && v == "" {
+				continue
+			}
 			if k == runtimecfg.KeyMailHost {
 				v = strings.Trim(strings.ToLower(v), ".")
 			}
-			if k == runtimecfg.KeyRegistration || k == runtimecfg.KeyRelayInsecure || k == runtimecfg.KeyDirectSend || k == runtimecfg.KeyAutoUpdate || k == runtimecfg.KeyOIDCEnabled || k == runtimecfg.KeyOIDCAutoCreate || k == runtimecfg.KeyAutoReply {
+			if k == runtimecfg.KeyRegistration || k == runtimecfg.KeyRelayInsecure || k == runtimecfg.KeyDirectSend || k == runtimecfg.KeyAutoUpdate || k == runtimecfg.KeyOIDCEnabled || k == runtimecfg.KeyOIDCAutoCreate || k == runtimecfg.KeyAutoReply || k == runtimecfg.KeyWebhookEnabled {
 				if v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "on") {
 					v = "1"
 				} else {
 					v = "0"
 				}
+			}
+			if k == runtimecfg.KeyWebhookProvider {
+				if !webhook.ValidProvider(v) {
+					v = webhook.ProviderCustom
+				}
+				v = webhook.NormalizeProvider(v)
+			}
+			if k == runtimecfg.KeyWebhookURL {
+				v = strings.TrimSpace(v)
 			}
 			if k == runtimecfg.KeyUpdateInterval {
 				n, err := strconv.Atoi(v)
@@ -119,6 +136,23 @@ func (a *Admin) Settings(w http.ResponseWriter, r *http.Request) {
 		}
 		if h, ok := upd[runtimecfg.KeyMailHost]; ok && h != "" && !strings.Contains(h, ".") {
 			writeJSON(w, 400, map[string]string{"error": "邮件域名格式不正确，例如 mail.example.com"})
+			return
+		}
+		if u, ok := upd[runtimecfg.KeyWebhookURL]; ok && u != "" {
+			if err := webhook.ValidateURL(u); err != nil {
+				writeJSON(w, 400, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		enabled, url := a.RT.WebhookEnabled(), a.RT.WebhookURL()
+		if v, ok := upd[runtimecfg.KeyWebhookEnabled]; ok {
+			enabled = v == "1"
+		}
+		if v, ok := upd[runtimecfg.KeyWebhookURL]; ok {
+			url = v
+		}
+		if enabled && strings.TrimSpace(url) == "" {
+			writeJSON(w, 400, map[string]string{"error": "启用 Webhook 前请填写 Webhook 地址"})
 			return
 		}
 		a.RT.SetMany(upd)

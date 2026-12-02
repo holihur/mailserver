@@ -41,6 +41,10 @@ var VacationHook func(db *gorm.DB, uid uint, from, subject, text string)
 // 不再等 30s 的 sweep 兜底；未注入时仍由 sweep 收底。
 var EnqueueHook func(mailID uint)
 
+// WebhookHook 由 main 注入：新邮件成功投递后触发（用于飞书/钉钉/企业微信等通知）。
+// 调用方应保证异步处理，不要阻塞投递。
+var WebhookHook func(u *model.User, m *model.Mail)
+
 // ToUser 把邮件投递给用户：
 //  1. 超出配额则丢弃（入站 SMTP 已在 RCPT 阶段拒绝）；
 //  2. 若有启用的 Sieve 脚本且命中，按脚本动作处理（fileinto/redirect/discard/keep）；
@@ -69,9 +73,12 @@ func ToUser(db *gorm.DB, u *model.User, from, to, cc, bcc, subject, body, htmlBo
 		if o.Quarantine {
 			folder = "trash"
 		}
-		db.Create(&model.Mail{UserID: u.ID, From: from, To: to, Cc: cc, Bcc: bcc,
+		m := model.Mail{UserID: u.ID, From: from, To: to, Cc: cc, Bcc: bcc,
 			Subject: subject, Body: body, BodyHTML: htmlSafe, Attachments: atts, Folder: folder,
-			ReceiptTo: o.ReceiptTo, IsMDN: o.IsMDN, ReceiptFor: o.ReceiptFor, AuthResults: o.AuthResults})
+			ReceiptTo: o.ReceiptTo, IsMDN: o.IsMDN, ReceiptFor: o.ReceiptFor, AuthResults: o.AuthResults}
+		if err := db.Create(&m).Error; err == nil {
+			notifyWebhook(u, &m)
+		}
 		return
 	}
 	folder := "inbox"
@@ -81,9 +88,19 @@ func ToUser(db *gorm.DB, u *model.User, from, to, cc, bcc, subject, body, htmlBo
 	if o.Quarantine {
 		folder = "trash"
 	}
-	db.Create(&model.Mail{UserID: u.ID, From: from, To: to, Cc: cc, Bcc: bcc,
+	m := model.Mail{UserID: u.ID, From: from, To: to, Cc: cc, Bcc: bcc,
 		Subject: subject, Body: body, BodyHTML: htmlSafe, Attachments: atts, Folder: folder,
-		ReceiptTo: o.ReceiptTo, IsMDN: o.IsMDN, ReceiptFor: o.ReceiptFor, AuthResults: o.AuthResults})
+		ReceiptTo: o.ReceiptTo, IsMDN: o.IsMDN, ReceiptFor: o.ReceiptFor, AuthResults: o.AuthResults}
+	if err := db.Create(&m).Error; err == nil {
+		notifyWebhook(u, &m)
+	}
+}
+
+// notifyWebhook 触发新邮件通知钩子；未注入时静默跳过。
+func notifyWebhook(u *model.User, m *model.Mail) {
+	if WebhookHook != nil && u != nil && m != nil {
+		WebhookHook(u, m)
+	}
 }
 
 // sieveDeliver 执行用户的启用脚本；返回 true 表示已处理（不再走 CEL 规则）。
@@ -135,14 +152,19 @@ func sieveDeliver(db *gorm.DB, u *model.User, from, to, cc, subject, body, htmlS
 	if len(folders) == 0 {
 		folders = []string{"inbox"}
 	}
+	var first *model.Mail
 	for _, f := range folders {
 		if o.Quarantine {
 			f = "trash"
 		}
-		db.Create(&model.Mail{UserID: u.ID, From: from, To: to, Cc: cc,
+		m := model.Mail{UserID: u.ID, From: from, To: to, Cc: cc,
 			Subject: subject, Body: body, BodyHTML: htmlSafe, Attachments: atts, Folder: f, Read: seen,
-			ReceiptTo: o.ReceiptTo, IsMDN: o.IsMDN, ReceiptFor: o.ReceiptFor, AuthResults: o.AuthResults})
+			ReceiptTo: o.ReceiptTo, IsMDN: o.IsMDN, ReceiptFor: o.ReceiptFor, AuthResults: o.AuthResults}
+		if err := db.Create(&m).Error; err == nil && first == nil {
+			first = &m
+		}
 	}
+	notifyWebhook(u, first)
 	return true
 }
 

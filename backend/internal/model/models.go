@@ -296,3 +296,16 @@ type AIProvider struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// UserWebhook 用户级新邮件通知配置（每人一条）。
+// 系统级 Webhook 仍由管理员在 settings 中配置，两级可同时生效。
+type UserWebhook struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	UserID    uint      `gorm:"uniqueIndex" json:"user_id"`
+	Enabled   bool      `json:"enabled"`
+	Provider  string    `gorm:"size:20" json:"provider"` // feishu | dingtalk | wecom | custom
+	URL       string    `gorm:"size:1024" json:"url"`
+	SecretEnc string    `gorm:"type:text" json:"-"` // AES-GCM 加密的加签密钥
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}

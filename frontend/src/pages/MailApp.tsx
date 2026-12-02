@@ -18,7 +18,7 @@ import {
   RefreshCw, Globe, Settings, ShieldCheck, Loader2, X,
   ChevronDown, MoreVertical, MailOpen, RotateCcw,
   Contact, Filter, KeyRound, AtSign, Download, Folder, Plus, FileCode, Clock, Mail, Upload, Sparkles,
-  MessagesSquare, ListChecks,
+  MessagesSquare, ListChecks, Webhook,
 } from 'lucide-react'
 import { cn, setUnreadBadge, quoteMail } from '../lib/utils'
 import { BRAND } from '../lib/brand'
@@ -427,6 +427,7 @@ export default function MailApp() {
           <DropdownItem icon={Contact} onClick={() => navigate('/contacts')}>{t('nav.contacts')}</DropdownItem>
           <DropdownItem icon={AtSign} onClick={() => navigate('/accounts')}>{t('nav.accounts')}</DropdownItem>
           <DropdownItem icon={Sparkles} onClick={() => navigate('/ai')}>{t('nav.ai')}</DropdownItem>
+          <DropdownItem icon={Webhook} onClick={() => navigate('/webhook')}>{t('nav.webhook')}</DropdownItem>
           <DropdownItem icon={Filter} onClick={() => navigate('/rules')}>{t('nav.rules')}</DropdownItem>
           <DropdownItem icon={FileCode} onClick={() => navigate('/sieve')}>{t('nav.sieve')}</DropdownItem>
           <DropdownItem icon={Clock} onClick={() => navigate('/scheduled')}>{t('nav.scheduled')}</DropdownItem>
@@ -502,6 +503,7 @@ export default function MailApp() {
               { to: '/rules', icon: Filter, label: t('nav.rules') },
               { to: '/setup', icon: Settings, label: t('nav.setup') },
               { to: '/security', icon: KeyRound, label: t('nav.security') },
+              { to: '/webhook', icon: Webhook, label: t('nav.webhook') },
             ].map(x => (
               <button key={x.to} onClick={() => navigate(x.to)}
                 className="w-full flex items-center gap-2 rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground">
